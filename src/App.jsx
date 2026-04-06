@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   inventory: "tradeflow_pro_inventory",
   sales: "tradeflow_pro_sales",
   expenses: "tradeflow_pro_expenses",
+  debtors: "tradeflow_pro_debtors",
 };
 
 const CATEGORIES = ["Clothes", "Underwear", "Household", "Other"];
@@ -17,6 +18,7 @@ const TAB_CONFIG = [
   { key: "inventory", label: "Stock", icon: "📦" },
   { key: "sales", label: "Sales", icon: "💰" },
   { key: "expenses", label: "Costs", icon: "🧾" },
+  { key: "debtors", label: "Debtors", icon: "👥" },
   { key: "settings", label: "Settings", icon: "⚙️" },
 ];
 
@@ -47,11 +49,11 @@ export default function App() {
   const [inventory, setInventory] = useState([]);
   const [sales, setSales] = useState([]);
   const [expenses, setExpenses] = useState([]);
+  const [debtors, setDebtors] = useState([]);
   const [loaded, setLoaded] = useState(false);
 
   const [activeTab, setActiveTab] = useState("dashboard");
 
-  // message: { text: string, type: "info" | "success" | "error" }
   const [message, setMessage] = useState(null);
   const [messageVisible, setMessageVisible] = useState(false);
 
@@ -81,7 +83,21 @@ export default function App() {
   const [expenseAmount, setExpenseAmount] = useState("");
 
   /* =======================================================
-     3E. FILTER / EDIT / SEARCH STATE
+     3E. DEBTOR FORM STATE
+  ======================================================= */
+  const [debtorName, setDebtorName] = useState("");
+  const [debtorContact, setDebtorContact] = useState("");
+  const [debtorProduct, setDebtorProduct] = useState("");
+  const [debtorTotalPrice, setDebtorTotalPrice] = useState("");
+  const [debtorAmountPaid, setDebtorAmountPaid] = useState("");
+  const [debtorFilter, setDebtorFilter] = useState("owing");
+  const [debtorSearch, setDebtorSearch] = useState("");
+  const [editingDebtorId, setEditingDebtorId] = useState(null);
+  const [partPaymentDebtorId, setPartPaymentDebtorId] = useState(null);
+  const [partPaymentAmount, setPartPaymentAmount] = useState("");
+
+  /* =======================================================
+     3F. FILTER / EDIT / SEARCH STATE
   ======================================================= */
   const [salesFilter, setSalesFilter] = useState("today");
   const [salesDatePick, setSalesDatePick] = useState("");
@@ -95,7 +111,7 @@ export default function App() {
   const [isEditingStock, setIsEditingStock] = useState(false);
 
   /* =======================================================
-     3F. PIN STATE  (lazy init — safe, no render-time side effects)
+     3G. PIN STATE
   ======================================================= */
   const [pin, setPin] = useState(
     () => localStorage.getItem("tradeflow_pro_pin") || "",
@@ -115,7 +131,6 @@ export default function App() {
   const showMessage = (text, type = "info") => {
     setMessage({ text, type });
     setMessageVisible(false);
-    // small delay so the fade-in triggers after mount
     requestAnimationFrame(() =>
       requestAnimationFrame(() => setMessageVisible(true)),
     );
@@ -161,6 +176,7 @@ export default function App() {
     setInventory(loadFromStorage(STORAGE_KEYS.inventory));
     setSales(loadFromStorage(STORAGE_KEYS.sales));
     setExpenses(loadFromStorage(STORAGE_KEYS.expenses));
+    setDebtors(loadFromStorage(STORAGE_KEYS.debtors));
     setLoaded(true);
   }, []);
 
@@ -169,7 +185,8 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.inventory, JSON.stringify(inventory));
     localStorage.setItem(STORAGE_KEYS.sales, JSON.stringify(sales));
     localStorage.setItem(STORAGE_KEYS.expenses, JSON.stringify(expenses));
-  }, [inventory, sales, expenses, loaded]);
+    localStorage.setItem(STORAGE_KEYS.debtors, JSON.stringify(debtors));
+  }, [inventory, sales, expenses, debtors, loaded]);
 
   /* =======================================================
      7. COMPUTED VALUES / ANALYTICS
@@ -224,7 +241,6 @@ export default function App() {
     return d.toLocaleDateString();
   }, []);
 
-  // Convert YYYY-MM-DD from date input to locale string for comparison
   const toLocale = (isoDate) => {
     if (!isoDate) return "";
     const [y, m, d] = isoDate.split("-");
@@ -292,7 +308,6 @@ export default function App() {
     return Object.values(summary);
   }, [filteredSales]);
 
-  // FIX #3: dedicated summary for dashboard using dashboardFilteredSales
   const dashboardSalesSummary = useMemo(() => {
     const summary = {};
     dashboardFilteredSales.forEach((sale) => {
@@ -339,7 +354,6 @@ export default function App() {
     [bailItems],
   );
 
-  // Suggestion #3 — low stock items for home alert card
   const lowStockItems = useMemo(
     () =>
       countedItems.filter(
@@ -348,7 +362,6 @@ export default function App() {
     [countedItems],
   );
 
-  // Suggestion #1 — totals for Quick Summary footer
   const dashboardSummaryTotals = useMemo(
     () => ({
       revenue: dashboardFilteredSales.reduce(
@@ -363,7 +376,6 @@ export default function App() {
     [dashboardFilteredSales],
   );
 
-  // Suggestion #2 — running totals for sales tab filtered view
   const filteredSalesTotals = useMemo(
     () => ({
       revenue: filteredSales.reduce(
@@ -376,7 +388,6 @@ export default function App() {
     [filteredSales],
   );
 
-  // Suggestion #5 — profit margin % helper
   const marginPercent = (sale) => {
     if (!sale.costValue || sale.costValue === 0) return null;
     return Math.round(
@@ -384,6 +395,38 @@ export default function App() {
         100,
     );
   };
+
+  // Debtor computed values
+  const totalDebtOwing = useMemo(
+    () =>
+      debtors
+        .filter((d) => d.status === "Owing")
+        .reduce((sum, d) => sum + Number(d.balance || 0), 0),
+    [debtors],
+  );
+
+  const owingDebtorsCount = useMemo(
+    () => debtors.filter((d) => d.status === "Owing").length,
+    [debtors],
+  );
+
+  const filteredDebtors = useMemo(() => {
+    let list = debtors;
+    if (debtorFilter === "owing")
+      list = list.filter((d) => d.status === "Owing");
+    if (debtorFilter === "cleared")
+      list = list.filter((d) => d.status === "Cleared");
+    if (debtorSearch.trim()) {
+      const q = debtorSearch.toLowerCase();
+      list = list.filter(
+        (d) =>
+          d.name.toLowerCase().includes(q) ||
+          (d.contact && d.contact.toLowerCase().includes(q)) ||
+          (d.product && d.product.toLowerCase().includes(q)),
+      );
+    }
+    return list;
+  }, [debtors, debtorFilter, debtorSearch]);
 
   /* =======================================================
      8. STOCK HANDLERS
@@ -406,12 +449,10 @@ export default function App() {
       const quantity = Number(itemQuantity);
       const totalCost = Number(itemTotalCost);
       const manualUnitCost = Number(itemUnitCost || 0);
-
       if (quantity <= 0) {
         showMessage("Quantity must be greater than 0.", "error");
         return;
       }
-
       const computedUnitCost =
         manualUnitCost > 0 ? manualUnitCost : totalCost / quantity;
 
@@ -512,7 +553,6 @@ export default function App() {
         showMessage("Bail recovery stock added.", "success");
       }
     }
-
     resetStockForm();
   };
 
@@ -521,15 +561,12 @@ export default function App() {
   ======================================================= */
   const recordSale = () => {
     const selectedItem = inventory.find((item) => String(item.id) === saleItem);
-
     if (!selectedItem) {
       showMessage("Please select a product.", "error");
       return;
     }
-
     const qty = Number(saleQuantity || 1);
     const enteredPrice = Number(salePrice || 0);
-
     if (qty <= 0) {
       showMessage("Quantity sold must be greater than 0.", "error");
       return;
@@ -540,19 +577,15 @@ export default function App() {
         showMessage("Not enough stock available.", "error");
         return;
       }
-
       const unitSellingPrice =
         enteredPrice || Number(selectedItem.sellingPricePerUnit || 0);
-
       if (!unitSellingPrice) {
         showMessage("Please enter selling price per unit.", "error");
         return;
       }
-
       const totalSellingPrice = qty * unitSellingPrice;
       const totalCostValue = qty * Number(selectedItem.unitCost || 0);
       const profit = totalSellingPrice - totalCostValue;
-
       const newSale = {
         id: Date.now(),
         itemId: selectedItem.id,
@@ -566,7 +599,6 @@ export default function App() {
         date: new Date().toLocaleDateString(),
         time: new Date().toLocaleTimeString(),
       };
-
       setSales((prev) => [newSale, ...prev]);
       setInventory((prev) =>
         prev.map((item) =>
@@ -585,14 +617,11 @@ export default function App() {
     } else {
       const unitSellingPrice =
         enteredPrice || Number(selectedItem.sellingPricePerUnit || 0);
-
       if (!unitSellingPrice) {
         showMessage("Please enter selling price per unit.", "error");
         return;
       }
-
       const totalSellingPrice = qty * unitSellingPrice;
-
       const newSale = {
         id: Date.now(),
         itemId: selectedItem.id,
@@ -606,7 +635,6 @@ export default function App() {
         date: new Date().toLocaleDateString(),
         time: new Date().toLocaleTimeString(),
       };
-
       setSales((prev) => [newSale, ...prev]);
       setInventory((prev) =>
         prev.map((item) => {
@@ -628,7 +656,6 @@ export default function App() {
       );
       showMessage("Bail sale recorded.", "success");
     }
-
     setSaleItem("");
     setSaleQuantity("1");
     setSalePrice("");
@@ -642,14 +669,12 @@ export default function App() {
       showMessage("Please enter expense name and amount.", "error");
       return;
     }
-
     const newExpense = {
       id: Date.now(),
       name: expenseName.trim(),
       amount: Number(expenseAmount),
       date: new Date().toLocaleDateString(),
     };
-
     setExpenses((prev) => [newExpense, ...prev]);
     setExpenseName("");
     setExpenseAmount("");
@@ -657,7 +682,162 @@ export default function App() {
   };
 
   /* =======================================================
-     11. DELETE HANDLERS
+     11. DEBTOR HANDLERS
+  ======================================================= */
+  const resetDebtorForm = () => {
+    setDebtorName("");
+    setDebtorContact("");
+    setDebtorProduct("");
+    setDebtorTotalPrice("");
+    setDebtorAmountPaid("");
+    setEditingDebtorId(null);
+  };
+
+  const addDebtor = () => {
+    if (!debtorName.trim()) {
+      showMessage("Please enter customer name.", "error");
+      return;
+    }
+    if (!debtorProduct.trim()) {
+      showMessage("Please enter product bought.", "error");
+      return;
+    }
+    if (!debtorTotalPrice) {
+      showMessage("Please enter total price.", "error");
+      return;
+    }
+    if (!debtorAmountPaid) {
+      showMessage("Please enter amount paid.", "error");
+      return;
+    }
+
+    const totalPrice = Number(debtorTotalPrice);
+    const amountPaid = Number(debtorAmountPaid);
+
+    if (amountPaid > totalPrice) {
+      showMessage("Amount paid cannot exceed total price.", "error");
+      return;
+    }
+
+    const balance = totalPrice - amountPaid;
+
+    if (editingDebtorId) {
+      setDebtors((prev) =>
+        prev.map((d) =>
+          d.id === editingDebtorId
+            ? {
+                ...d,
+                name: debtorName.trim(),
+                contact: debtorContact.trim(),
+                product: debtorProduct.trim(),
+                totalPrice,
+                amountPaid,
+                balance,
+                status: balance <= 0 ? "Cleared" : "Owing",
+                updatedAt: new Date().toLocaleString(),
+              }
+            : d,
+        ),
+      );
+      showMessage("Debtor record updated.", "success");
+    } else {
+      const newDebtor = {
+        id: Date.now(),
+        name: debtorName.trim(),
+        contact: debtorContact.trim(),
+        product: debtorProduct.trim(),
+        totalPrice,
+        amountPaid,
+        balance,
+        status: balance <= 0 ? "Cleared" : "Owing",
+        date: new Date().toLocaleDateString(),
+        createdAt: new Date().toLocaleString(),
+        payments: [
+          {
+            amount: amountPaid,
+            date: new Date().toLocaleDateString(),
+            note: "Initial payment",
+          },
+        ],
+      };
+      setDebtors((prev) => [newDebtor, ...prev]);
+      showMessage("Debtor added successfully.", "success");
+    }
+    resetDebtorForm();
+  };
+
+  const startEditDebtor = (debtor) => {
+    setEditingDebtorId(debtor.id);
+    setDebtorName(debtor.name);
+    setDebtorContact(debtor.contact || "");
+    setDebtorProduct(debtor.product || "");
+    setDebtorTotalPrice(String(debtor.totalPrice || ""));
+    setDebtorAmountPaid(String(debtor.amountPaid || ""));
+  };
+
+  const deleteDebtor = (id) => {
+    if (!window.confirm("Delete this debtor record?")) return;
+    setDebtors((prev) => prev.filter((d) => d.id !== id));
+    showMessage("Debtor record deleted.", "success");
+  };
+
+  const markDebtorCleared = (id) => {
+    setDebtors((prev) =>
+      prev.map((d) =>
+        d.id === id
+          ? {
+              ...d,
+              amountPaid: d.totalPrice,
+              balance: 0,
+              status: "Cleared",
+              updatedAt: new Date().toLocaleString(),
+            }
+          : d,
+      ),
+    );
+    showMessage("Marked as fully cleared! 🎉", "success");
+  };
+
+  const recordPartPayment = (id) => {
+    const amount = Number(partPaymentAmount);
+    if (!amount || amount <= 0) {
+      showMessage("Please enter a valid amount.", "error");
+      return;
+    }
+
+    setDebtors((prev) =>
+      prev.map((d) => {
+        if (d.id !== id) return d;
+        const newAmountPaid = Number(d.amountPaid || 0) + amount;
+        const newBalance = Math.max(
+          Number(d.totalPrice || 0) - newAmountPaid,
+          0,
+        );
+        return {
+          ...d,
+          amountPaid: newAmountPaid,
+          balance: newBalance,
+          status: newBalance <= 0 ? "Cleared" : "Owing",
+          updatedAt: new Date().toLocaleString(),
+          payments: [
+            ...(d.payments || []),
+            {
+              amount,
+              date: new Date().toLocaleDateString(),
+              note: "Part payment",
+            },
+          ],
+        };
+      }),
+    );
+
+    showMessage(`Payment of ${formatNaira(amount)} recorded.`, "success");
+    setPartPaymentDebtorId(null);
+    setPartPaymentAmount("");
+  };
+
+  /* =======================================================
+     12. DELETE HANDLERS
   ======================================================= */
   const deleteInventoryItem = (id) => {
     if (!window.confirm("Delete this product?")) return;
@@ -667,39 +847,34 @@ export default function App() {
 
   const deleteSale = (id) => {
     if (!window.confirm("Delete this sale record?")) return;
-
     const saleToDelete = sales.find((s) => s.id === id);
-
     if (saleToDelete) {
       setInventory((prev) =>
         prev.map((item) => {
           if (item.id !== saleToDelete.itemId) return item;
-
           if (saleToDelete.mode === "counted") {
             const restoredQuantity =
               Number(item.quantity || 0) +
               Number(saleToDelete.quantitySold || 0);
-            const updatedQuantitySold =
-              Number(item.quantitySold || 0) -
-              Number(saleToDelete.quantitySold || 0);
-
             return {
               ...item,
               quantity: restoredQuantity,
-              quantitySold: Math.max(updatedQuantitySold, 0),
+              quantitySold: Math.max(
+                Number(item.quantitySold || 0) -
+                  Number(saleToDelete.quantitySold || 0),
+                0,
+              ),
               status: restoredQuantity <= 0 ? "Sold Out" : "Active",
             };
           } else {
             const newRecovered =
               Number(item.revenueRecovered || 0) -
               Number(saleToDelete.totalSellingPrice || 0);
-
             const safeRecovered = Math.max(newRecovered, 0);
             const newBalance = Math.max(
               Number(item.totalCost || 0) - safeRecovered,
               0,
             );
-
             return {
               ...item,
               revenueRecovered: safeRecovered,
@@ -715,7 +890,6 @@ export default function App() {
         }),
       );
     }
-
     setSales((prev) => prev.filter((s) => s.id !== id));
     showMessage("Sale deleted and stock restored.", "success");
   };
@@ -727,7 +901,7 @@ export default function App() {
   };
 
   /* =======================================================
-     12. BACKUP / IMPORT HANDLERS
+     13. BACKUP / IMPORT HANDLERS
   ======================================================= */
   const exportBackup = () => {
     const backupData = {
@@ -736,12 +910,11 @@ export default function App() {
       inventory,
       sales,
       expenses,
+      debtors,
     };
-
     const blob = new Blob([JSON.stringify(backupData, null, 2)], {
       type: "application/json",
     });
-
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -756,12 +929,10 @@ export default function App() {
   const importBackup = (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
         const parsed = JSON.parse(e.target?.result);
-
         if (
           !parsed ||
           !Array.isArray(parsed.inventory) ||
@@ -771,56 +942,49 @@ export default function App() {
           showMessage("Invalid backup file.", "error");
           return;
         }
-
         if (
           !window.confirm(
-            "This will replace current inventory, sales, and expenses. Continue?",
+            "This will replace current inventory, sales, expenses and debtors. Continue?",
           )
         )
           return;
-
         setInventory(parsed.inventory);
         setSales(parsed.sales);
         setExpenses(parsed.expenses);
-
+        setDebtors(parsed.debtors || []);
         resetStockForm();
         setSaleItem("");
         setSaleQuantity("1");
         setSalePrice("");
         setExpenseName("");
         setExpenseAmount("");
+        resetDebtorForm();
         showMessage("Backup restored successfully.", "success");
       } catch (error) {
         console.error("Restore failed:", error);
         showMessage("Failed to restore backup.", "error");
       }
     };
-
     reader.readAsText(file);
     event.target.value = "";
   };
 
-  // FIX #2: clearAllData now resets all form states too
   const clearAllData = () => {
     if (!window.confirm("This will DELETE all data. Are you sure?")) return;
     if (!window.confirm("Final confirmation: This cannot be undone. Continue?"))
       return;
-
     setInventory([]);
     setSales([]);
     setExpenses([]);
-    localStorage.removeItem(STORAGE_KEYS.inventory);
-    localStorage.removeItem(STORAGE_KEYS.sales);
-    localStorage.removeItem(STORAGE_KEYS.expenses);
-
-    // Reset all form states
+    setDebtors([]);
+    Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
     resetStockForm();
     setSaleItem("");
     setSaleQuantity("1");
     setSalePrice("");
     setExpenseName("");
     setExpenseAmount("");
-
+    resetDebtorForm();
     showMessage("All data cleared.", "success");
   };
 
@@ -855,9 +1019,7 @@ export default function App() {
       setIsUnlocked(true);
       setPinInput("");
       showMessage("Unlocked.", "success");
-    } else {
-      showMessage("Incorrect PIN.", "error");
-    }
+    } else showMessage("Incorrect PIN.", "error");
   };
 
   const backToSecurityChoice = () => {
@@ -1025,9 +1187,19 @@ export default function App() {
             label="Recovery Left"
             value={formatNaira(totalRecoveryBalance)}
           />
+          <StatCard
+            label="Debtors"
+            value={owingDebtorsCount}
+            danger={owingDebtorsCount > 0}
+          />
+          <StatCard
+            label="Total Debt Owed"
+            value={formatNaira(totalDebtOwing)}
+            danger={totalDebtOwing > 0}
+          />
         </div>
 
-        {/* ---------- MESSAGE TOAST (Suggestion #8 — animated) ---------- */}
+        {/* ---------- MESSAGE TOAST ---------- */}
         {message && (
           <div
             style={{
@@ -1051,7 +1223,6 @@ export default function App() {
         {/* ================= DASHBOARD TAB ================= */}
         {activeTab === "dashboard" && (
           <>
-            {/* Suggestion #3 — Low stock alert */}
             {lowStockItems.length > 0 && (
               <div style={styles.alertCard}>
                 <span style={styles.alertIcon}>⚠️</span>
@@ -1066,6 +1237,29 @@ export default function App() {
               </div>
             )}
 
+            {owingDebtorsCount > 0 && (
+              <div
+                style={{
+                  ...styles.alertCard,
+                  background: "#fef2f2",
+                  border: "1px solid #fca5a5",
+                }}
+              >
+                <span style={styles.alertIcon}>💳</span>
+                <div>
+                  <div style={{ ...styles.alertTitle, color: "#991b1b" }}>
+                    Outstanding Debts
+                  </div>
+                  <div style={{ ...styles.alertText, color: "#7f1d1d" }}>
+                    {owingDebtorsCount} customer
+                    {owingDebtorsCount > 1 ? "s" : ""} owe
+                    {owingDebtorsCount === 1 ? "s" : ""} a total of{" "}
+                    {formatNaira(totalDebtOwing)}
+                  </div>
+                </div>
+              </div>
+            )}
+
             <Section title="Add Stock">
               <select
                 value={stockMode}
@@ -1075,19 +1269,16 @@ export default function App() {
                 <option value="counted">Counted Stock</option>
                 <option value="bail">Bail Recovery</option>
               </select>
-
               <Input
                 placeholder="Product Name"
                 value={itemName}
                 onChange={setItemName}
               />
-
               <Select
                 value={itemCategory}
                 onChange={setItemCategory}
                 options={CATEGORIES}
               />
-
               {stockMode === "counted" ? (
                 <>
                   <Input
@@ -1137,14 +1328,12 @@ export default function App() {
                   />
                 </>
               )}
-
               <PressableButton
                 onClick={addInventory}
                 style={styles.primaryButton}
               >
                 {isEditingStock ? "Update Stock" : "Save Stock"}
               </PressableButton>
-
               {isEditingStock && (
                 <PressableButton
                   onClick={resetStockForm}
@@ -1155,49 +1344,27 @@ export default function App() {
               )}
             </Section>
 
-            {/* FIX #3: Quick Summary now has its own visible filter */}
             <Section title="Quick Summary">
               <div style={styles.filterRow}>
-                <button
-                  onClick={() => setDashboardSummaryFilter("today")}
-                  style={
-                    dashboardSummaryFilter === "today"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  Today
-                </button>
-                <button
-                  onClick={() => setDashboardSummaryFilter("yesterday")}
-                  style={
-                    dashboardSummaryFilter === "yesterday"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  Yesterday
-                </button>
-                <button
-                  onClick={() => setDashboardSummaryFilter("this_month")}
-                  style={
-                    dashboardSummaryFilter === "this_month"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  This Month
-                </button>
-                <button
-                  onClick={() => setDashboardSummaryFilter("pick")}
-                  style={
-                    dashboardSummaryFilter === "pick"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  📅 Date
-                </button>
+                {["today", "yesterday", "this_month", "pick"].map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setDashboardSummaryFilter(f)}
+                    style={
+                      dashboardSummaryFilter === f
+                        ? styles.activeFilterBtn
+                        : styles.filterBtn
+                    }
+                  >
+                    {f === "today"
+                      ? "Today"
+                      : f === "yesterday"
+                        ? "Yesterday"
+                        : f === "this_month"
+                          ? "This Month"
+                          : "📅 Date"}
+                  </button>
+                ))}
               </div>
               {dashboardSummaryFilter === "pick" && (
                 <input
@@ -1228,7 +1395,6 @@ export default function App() {
                       </div>
                     </div>
                   ))}
-                  {/* Suggestion #1 — totals footer */}
                   <div style={styles.summaryFooter}>
                     <span>
                       Total:{" "}
@@ -1263,14 +1429,13 @@ export default function App() {
                   return (
                     <div key={item.id} style={styles.listItem}>
                       <div style={styles.flexGrow}>
-                        <div style={styles.itemTitle}>
-                          {`Bail ${item.displayName || item.name}`}
-                        </div>
+                        <div
+                          style={styles.itemTitle}
+                        >{`Bail ${item.displayName || item.name}`}</div>
                         <div style={styles.itemMeta}>
                           Sold: {item.quantitySold || 0} units • Recovered:{" "}
                           {formatNaira(item.revenueRecovered)}
                         </div>
-                        {/* Suggestion #6 — recovery progress bar */}
                         <div style={styles.progressTrack}>
                           <div
                             style={{
@@ -1304,7 +1469,6 @@ export default function App() {
               onChange={(e) => setInventorySearch(e.target.value)}
               style={{ ...styles.input, marginBottom: "14px" }}
             />
-
             {filteredInventory.length === 0 ? (
               <EmptyState
                 icon={inventorySearch ? "🔍" : "📦"}
@@ -1325,7 +1489,6 @@ export default function App() {
                   item.mode === "counted" &&
                   item.quantity > 0 &&
                   item.quantity <= LOW_STOCK_THRESHOLD;
-
                 return (
                   <div key={item.id} style={styles.listItem}>
                     <div style={styles.flexGrow}>
@@ -1345,23 +1508,16 @@ export default function App() {
                           <span style={styles.recoveredBadge}>Recovered</span>
                         )}
                       </div>
-
                       <div style={styles.itemMeta}>
                         {item.mode === "counted"
-                          ? `${item.quantity} left • Unit Cost: ${formatNaira(item.unitCost)}${
-                              item.sellingPricePerUnit
-                                ? ` • Sell: ${formatNaira(item.sellingPricePerUnit)}`
-                                : ""
-                            }`
+                          ? `${item.quantity} left • Unit Cost: ${formatNaira(item.unitCost)}${item.sellingPricePerUnit ? ` • Sell: ${formatNaira(item.sellingPricePerUnit)}` : ""}`
                           : `Recovered: ${formatNaira(item.revenueRecovered)} • Balance: ${formatNaira(item.recoveryBalance)}`}
                       </div>
-
                       <div style={styles.itemMeta}>
                         {item.category} •{" "}
                         {item.mode === "bail" ? "Bail" : "Counted"} •{" "}
                         {item.createdAt}
                       </div>
-
                       <div style={styles.actionRow}>
                         <button
                           style={styles.editBtn}
@@ -1377,7 +1533,6 @@ export default function App() {
                         </button>
                       </div>
                     </div>
-
                     <div style={styles.amount}>
                       {item.mode === "counted"
                         ? formatNaira(item.totalCost)
@@ -1399,7 +1554,6 @@ export default function App() {
               style={styles.input}
             >
               <option value="">Select Product</option>
-              {/* FIX #1: exclude both "Sold Out" and "Recovered" items */}
               {inventory
                 .filter(
                   (item) =>
@@ -1413,67 +1567,43 @@ export default function App() {
                   </option>
                 ))}
             </select>
-
             <Input
               type="number"
               placeholder="Quantity Sold"
               value={saleQuantity}
               onChange={setSaleQuantity}
             />
-
             <Input
               type="number"
               placeholder="Selling Price Per Unit"
               value={salePrice}
               onChange={setSalePrice}
             />
-
             <PressableButton onClick={recordSale} style={styles.primaryButton}>
               Confirm Sale
             </PressableButton>
 
             <div style={styles.subSection}>
               <div style={styles.filterRow}>
-                <button
-                  onClick={() => setSalesFilter("today")}
-                  style={
-                    salesFilter === "today"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  Today
-                </button>
-                <button
-                  onClick={() => setSalesFilter("yesterday")}
-                  style={
-                    salesFilter === "yesterday"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  Yesterday
-                </button>
-                <button
-                  onClick={() => setSalesFilter("all")}
-                  style={
-                    salesFilter === "all"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  All
-                </button>
-                <button
-                  onClick={() => setSalesFilter("pick")}
-                  style={
-                    salesFilter === "pick"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  📅 Date
-                </button>
+                {["today", "yesterday", "all", "pick"].map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setSalesFilter(f)}
+                    style={
+                      salesFilter === f
+                        ? styles.activeFilterBtn
+                        : styles.filterBtn
+                    }
+                  >
+                    {f === "today"
+                      ? "Today"
+                      : f === "yesterday"
+                        ? "Yesterday"
+                        : f === "all"
+                          ? "All"
+                          : "📅 Date"}
+                  </button>
+                ))}
               </div>
               {salesFilter === "pick" && (
                 <input
@@ -1483,10 +1613,7 @@ export default function App() {
                   style={{ ...styles.input, marginBottom: "10px" }}
                 />
               )}
-
               <h3 style={styles.subTitle}>Sales History</h3>
-
-              {/* Suggestion #2 — sticky running total bar */}
               {filteredSales.length > 0 && (
                 <div style={styles.runningTotalBar}>
                   <span>💰 {formatNaira(filteredSalesTotals.revenue)}</span>
@@ -1498,7 +1625,6 @@ export default function App() {
                   )}
                 </div>
               )}
-
               {filteredSales.length === 0 ? (
                 <EmptyState
                   icon="🧾"
@@ -1521,7 +1647,6 @@ export default function App() {
                               +{formatNaira(sale.profit)}
                             </span>
                           )}
-                          {/* Suggestion #5 — margin % */}
                           {margin !== null && (
                             <span style={styles.marginTag}>
                               {" "}
@@ -1595,46 +1720,25 @@ export default function App() {
 
             <div style={styles.subSection}>
               <div style={styles.filterRow}>
-                <button
-                  onClick={() => setExpensesFilter("today")}
-                  style={
-                    expensesFilter === "today"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  Today
-                </button>
-                <button
-                  onClick={() => setExpensesFilter("yesterday")}
-                  style={
-                    expensesFilter === "yesterday"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  Yesterday
-                </button>
-                <button
-                  onClick={() => setExpensesFilter("all")}
-                  style={
-                    expensesFilter === "all"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  All
-                </button>
-                <button
-                  onClick={() => setExpensesFilter("pick")}
-                  style={
-                    expensesFilter === "pick"
-                      ? styles.activeFilterBtn
-                      : styles.filterBtn
-                  }
-                >
-                  📅 Date
-                </button>
+                {["today", "yesterday", "all", "pick"].map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setExpensesFilter(f)}
+                    style={
+                      expensesFilter === f
+                        ? styles.activeFilterBtn
+                        : styles.filterBtn
+                    }
+                  >
+                    {f === "today"
+                      ? "Today"
+                      : f === "yesterday"
+                        ? "Yesterday"
+                        : f === "all"
+                          ? "All"
+                          : "📅 Date"}
+                  </button>
+                ))}
               </div>
               {expensesFilter === "pick" && (
                 <input
@@ -1644,9 +1748,7 @@ export default function App() {
                   style={{ ...styles.input, marginBottom: "10px" }}
                 />
               )}
-
               <h3 style={styles.subTitle}>Expense History</h3>
-
               {filteredExpenses.length === 0 ? (
                 <EmptyState
                   icon="🧾"
@@ -1677,12 +1779,362 @@ export default function App() {
             </div>
           </Section>
         )}
+
+        {/* ================= DEBTORS TAB ================= */}
+        {activeTab === "debtors" && (
+          <>
+            {/* Summary bar */}
+            <div style={styles.debtorSummaryBar}>
+              <div style={styles.debtorSummaryItem}>
+                <span style={styles.debtorSummaryLabel}>Owing Customers</span>
+                <span style={styles.debtorSummaryValue}>
+                  {owingDebtorsCount}
+                </span>
+              </div>
+              <div style={styles.debtorSummaryDivider} />
+              <div style={styles.debtorSummaryItem}>
+                <span style={styles.debtorSummaryLabel}>Total Owed</span>
+                <span
+                  style={{ ...styles.debtorSummaryValue, color: "#ef4444" }}
+                >
+                  {formatNaira(totalDebtOwing)}
+                </span>
+              </div>
+            </div>
+
+            {/* Add / Edit Debtor Form */}
+            <Section
+              title={
+                editingDebtorId
+                  ? "✏️ Edit Debtor"
+                  : "➕ Add Part Payment Customer"
+              }
+            >
+              <Input
+                placeholder="Customer Name *"
+                value={debtorName}
+                onChange={setDebtorName}
+              />
+              <Input
+                placeholder="Phone / Contact (optional)"
+                value={debtorContact}
+                onChange={setDebtorContact}
+              />
+              <Input
+                placeholder="Product(s) Bought *"
+                value={debtorProduct}
+                onChange={setDebtorProduct}
+              />
+              <Input
+                type="number"
+                placeholder="Total Price of Goods *"
+                value={debtorTotalPrice}
+                onChange={setDebtorTotalPrice}
+              />
+              <Input
+                type="number"
+                placeholder="Amount Paid So Far *"
+                value={debtorAmountPaid}
+                onChange={setDebtorAmountPaid}
+              />
+
+              {debtorTotalPrice &&
+                debtorAmountPaid &&
+                Number(debtorTotalPrice) > 0 && (
+                  <div style={styles.debtorPreview}>
+                    <span>
+                      Balance:{" "}
+                      <strong
+                        style={{
+                          color:
+                            Number(debtorTotalPrice) -
+                              Number(debtorAmountPaid) >
+                            0
+                              ? "#ef4444"
+                              : "#16a34a",
+                        }}
+                      >
+                        {formatNaira(
+                          Math.max(
+                            Number(debtorTotalPrice) - Number(debtorAmountPaid),
+                            0,
+                          ),
+                        )}
+                      </strong>
+                    </span>
+                    <span style={{ fontSize: "11px", color: "#64748b" }}>
+                      {Number(debtorAmountPaid) >= Number(debtorTotalPrice)
+                        ? "✅ Fully Paid"
+                        : `${Math.round((Number(debtorAmountPaid) / Number(debtorTotalPrice)) * 100)}% paid`}
+                    </span>
+                  </div>
+                )}
+
+              <PressableButton onClick={addDebtor} style={styles.primaryButton}>
+                {editingDebtorId ? "Update Record" : "Save Debtor"}
+              </PressableButton>
+              {editingDebtorId && (
+                <PressableButton
+                  onClick={resetDebtorForm}
+                  style={styles.secondaryButton}
+                >
+                  Cancel Edit
+                </PressableButton>
+              )}
+            </Section>
+
+            {/* Filter & Search */}
+            <Section title="Debtor Records">
+              <input
+                type="text"
+                placeholder="Search by name, contact or product..."
+                value={debtorSearch}
+                onChange={(e) => setDebtorSearch(e.target.value)}
+                style={{ ...styles.input, marginBottom: "12px" }}
+              />
+              <div style={styles.filterRow}>
+                {[
+                  ["owing", "Owing"],
+                  ["cleared", "Cleared"],
+                  ["all", "All"],
+                ].map(([f, label]) => (
+                  <button
+                    key={f}
+                    onClick={() => setDebtorFilter(f)}
+                    style={
+                      debtorFilter === f
+                        ? styles.activeFilterBtn
+                        : styles.filterBtn
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {filteredDebtors.length === 0 ? (
+                <EmptyState
+                  icon="👥"
+                  text="No debtor records found."
+                  hint={
+                    debtorFilter === "owing"
+                      ? "All customers are cleared! 🎉"
+                      : "Add a customer above to get started."
+                  }
+                />
+              ) : (
+                filteredDebtors.map((debtor) => {
+                  const paidPct =
+                    debtor.totalPrice > 0
+                      ? Math.min(
+                          Math.round(
+                            (debtor.amountPaid / debtor.totalPrice) * 100,
+                          ),
+                          100,
+                        )
+                      : 0;
+                  const isExpanded = partPaymentDebtorId === debtor.id;
+
+                  return (
+                    <div key={debtor.id} style={styles.debtorCard}>
+                      {/* Header row */}
+                      <div style={styles.debtorCardHeader}>
+                        <div style={styles.debtorAvatar}>
+                          {debtor.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div style={styles.flexGrow}>
+                          <div style={styles.debtorCardTitleRow}>
+                            <span style={styles.itemTitle}>{debtor.name}</span>
+                            <span
+                              style={
+                                debtor.status === "Cleared"
+                                  ? styles.clearedBadge
+                                  : styles.owingBadge
+                              }
+                            >
+                              {debtor.status}
+                            </span>
+                          </div>
+                          {debtor.contact && (
+                            <div style={styles.debtorContact}>
+                              📞 {debtor.contact}
+                            </div>
+                          )}
+                          <div style={styles.itemMeta}>🛍️ {debtor.product}</div>
+                        </div>
+                      </div>
+
+                      {/* Amounts */}
+                      <div style={styles.debtorAmountsRow}>
+                        <div style={styles.debtorAmountBox}>
+                          <span style={styles.debtorAmountLabel}>
+                            Total Price
+                          </span>
+                          <span style={styles.debtorAmountValue}>
+                            {formatNaira(debtor.totalPrice)}
+                          </span>
+                        </div>
+                        <div style={styles.debtorAmountBox}>
+                          <span style={styles.debtorAmountLabel}>
+                            Amount Paid
+                          </span>
+                          <span
+                            style={{
+                              ...styles.debtorAmountValue,
+                              color: "#16a34a",
+                            }}
+                          >
+                            {formatNaira(debtor.amountPaid)}
+                          </span>
+                        </div>
+                        <div style={styles.debtorAmountBox}>
+                          <span style={styles.debtorAmountLabel}>Balance</span>
+                          <span
+                            style={{
+                              ...styles.debtorAmountValue,
+                              color: debtor.balance > 0 ? "#ef4444" : "#16a34a",
+                            }}
+                          >
+                            {formatNaira(debtor.balance)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Progress bar */}
+                      <div style={styles.progressTrack}>
+                        <div
+                          style={{
+                            ...styles.progressFill,
+                            width: `${paidPct}%`,
+                            background:
+                              debtor.status === "Cleared"
+                                ? "linear-gradient(90deg,#16a34a,#4ade80)"
+                                : "linear-gradient(90deg,#f59e0b,#fcd34d)",
+                          }}
+                        />
+                      </div>
+                      <div style={styles.progressLabel}>
+                        {paidPct}% paid • Added {debtor.date}
+                      </div>
+
+                      {/* Payment History */}
+                      {debtor.payments && debtor.payments.length > 0 && (
+                        <div style={styles.paymentHistoryBox}>
+                          <div style={styles.paymentHistoryTitle}>
+                            💳 Payment History
+                          </div>
+                          {debtor.payments.map((p, idx) => (
+                            <div key={idx} style={styles.paymentHistoryRow}>
+                              <div style={styles.paymentHistoryLeft}>
+                                <span style={styles.paymentHistoryIndex}>
+                                  #{idx + 1}
+                                </span>
+                                <span style={styles.paymentHistoryNote}>
+                                  {p.note || "Payment"}
+                                </span>
+                              </div>
+                              <div style={styles.paymentHistoryRight}>
+                                <span style={styles.paymentHistoryAmount}>
+                                  {formatNaira(p.amount)}
+                                </span>
+                                <span style={styles.paymentHistoryDate}>
+                                  📅 {p.date}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Part payment input */}
+                      {isExpanded && (
+                        <div style={styles.partPaymentBox}>
+                          <Input
+                            type="number"
+                            placeholder={`Enter payment amount (balance: ${formatNaira(debtor.balance)})`}
+                            value={partPaymentAmount}
+                            onChange={setPartPaymentAmount}
+                          />
+                          <div style={styles.actionRow}>
+                            <PressableButton
+                              onClick={() => recordPartPayment(debtor.id)}
+                              style={{
+                                ...styles.primaryButton,
+                                fontSize: "13px",
+                                padding: "10px",
+                              }}
+                            >
+                              Confirm Payment
+                            </PressableButton>
+                            <PressableButton
+                              onClick={() => {
+                                setPartPaymentDebtorId(null);
+                                setPartPaymentAmount("");
+                              }}
+                              style={{
+                                ...styles.secondaryButton,
+                                marginTop: 0,
+                                fontSize: "13px",
+                                padding: "10px",
+                              }}
+                            >
+                              Cancel
+                            </PressableButton>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Action buttons */}
+                      <div style={styles.actionRow}>
+                        {debtor.status === "Owing" && (
+                          <>
+                            <button
+                              style={styles.payBtn}
+                              onClick={() => {
+                                setPartPaymentDebtorId(
+                                  isExpanded ? null : debtor.id,
+                                );
+                                setPartPaymentAmount("");
+                              }}
+                            >
+                              {isExpanded ? "Close" : "💵 Record Payment"}
+                            </button>
+                            <button
+                              style={styles.clearBtn}
+                              onClick={() => markDebtorCleared(debtor.id)}
+                            >
+                              ✅ Mark Cleared
+                            </button>
+                          </>
+                        )}
+                        <button
+                          style={styles.editBtn}
+                          onClick={() => startEditDebtor(debtor)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          style={styles.deleteBtn}
+                          onClick={() => deleteDebtor(debtor.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </Section>
+          </>
+        )}
+
         {/* ================= SETTINGS TAB ================= */}
         {activeTab === "settings" && (
           <>
             <Section title="Backup">
               <p style={styles.helperText}>
-                Export your inventory, sales, and expenses as a backup file.
+                Export your inventory, sales, expenses and debtors as a backup
+                file.
               </p>
               <PressableButton
                 onClick={exportBackup}
@@ -1745,8 +2197,8 @@ export default function App() {
 
             <Section title="Danger Zone">
               <p style={styles.helperText}>
-                Permanently delete all inventory, sales, and expense data. This
-                cannot be undone.
+                Permanently delete all inventory, sales, expense and debtor
+                data. This cannot be undone.
               </p>
               <PressableButton
                 onClick={clearAllData}
@@ -1756,13 +2208,12 @@ export default function App() {
               </PressableButton>
             </Section>
 
-            {/* Suggestion #9 — App version + business name */}
             <div style={styles.versionCard}>
               <div style={styles.versionTitle}>TradeFlow Pro</div>
               <div style={styles.versionMeta}>
                 Powered by Brilliant Services Co.
               </div>
-              <div style={styles.versionMeta}>Version 1.0.0</div>
+              <div style={styles.versionMeta}>Version 1.2.0</div>
             </div>
           </>
         )}
@@ -1780,6 +2231,9 @@ export default function App() {
             >
               <span style={styles.navIcon}>{tab.icon}</span>
               <span>{tab.label}</span>
+              {tab.key === "debtors" && owingDebtorsCount > 0 && (
+                <span style={styles.navBadge}>{owingDebtorsCount}</span>
+              )}
             </button>
           );
         })}
@@ -1789,10 +2243,8 @@ export default function App() {
 }
 
 /* =========================================================
-   13. SMALL UI COMPONENTS
+   SMALL UI COMPONENTS
 ========================================================= */
-
-// FIX #4: logo passed as prop so LockScreen is self-contained and portable
 function LockScreen({ children }) {
   return (
     <div style={styles.lockScreen}>
@@ -1805,7 +2257,6 @@ function LockScreen({ children }) {
   );
 }
 
-// Suggestion #7 — press feedback button
 function PressableButton({ onClick, style, children }) {
   const [pressed, setPressed] = useState(false);
   return (
@@ -1892,7 +2343,7 @@ function EmptyState({ text, hint, icon }) {
 }
 
 /* =========================================================
-   14. STYLES
+   STYLES
 ========================================================= */
 const styles = {
   app: {
@@ -1901,7 +2352,6 @@ const styles = {
     fontFamily: "system-ui, sans-serif",
     paddingBottom: "95px",
   },
-
   header: {
     textAlign: "center",
     padding: "14px 16px 12px",
@@ -1914,7 +2364,6 @@ const styles = {
     margin: "0 auto",
     boxShadow: "0 6px 20px rgba(38, 34, 34, 0.15)",
   },
-
   logo: {
     width: "80px",
     height: "80px",
@@ -1924,16 +2373,13 @@ const styles = {
     boxShadow: "0 0 20px rgba(212,175,55,0.4)",
     background: "#fff",
   },
-
   brandWrap: { marginTop: "4px" },
-
   brandTitle: {
     margin: "4px 0 2px",
     fontSize: "25px",
     fontWeight: "900",
     color: "#ffffff",
   },
-
   proBadge: {
     color: "#ffffff",
     background: "rgba(255,255,255,0.12)",
@@ -1942,9 +2388,7 @@ const styles = {
     fontSize: "18px",
     verticalAlign: "middle",
   },
-
   brandAccent: { color: "#d4af37" },
-
   tagline: {
     margin: 0,
     fontSize: "12px",
@@ -1952,14 +2396,12 @@ const styles = {
     letterSpacing: "2px",
     fontWeight: "800",
   },
-
   main: {
     maxWidth: "480px",
     margin: "0 auto",
     padding: "16px",
     marginTop: "8px",
   },
-
   statsGrid: {
     display: "grid",
     gridTemplateColumns: "repeat(2, 1fr)",
@@ -1967,7 +2409,6 @@ const styles = {
     marginTop: "8px",
     marginBottom: "18px",
   },
-
   statCard: {
     background: "#ffffff",
     padding: "14px 12px",
@@ -1976,7 +2417,6 @@ const styles = {
     textAlign: "center",
     border: "1px solid #f1f5f9",
   },
-
   statLabel: {
     fontSize: "11px",
     display: "block",
@@ -1985,12 +2425,7 @@ const styles = {
     textTransform: "uppercase",
     marginBottom: "6px",
   },
-
-  statValue: {
-    fontSize: "16px",
-    fontWeight: "800",
-  },
-
+  statValue: { fontSize: "16px", fontWeight: "800" },
   messageBox: {
     background: "#fef3c7",
     color: "#92400e",
@@ -2001,19 +2436,16 @@ const styles = {
     fontSize: "13px",
     fontWeight: "600",
   },
-
   messageSuccess: {
     background: "#dcfce7",
     color: "#166534",
     border: "1px solid #86efac",
   },
-
   messageError: {
     background: "#fee2e2",
     color: "#991b1b",
     border: "1px solid #fca5a5",
   },
-
   section: {
     background: "white",
     padding: "18px",
@@ -2021,7 +2453,6 @@ const styles = {
     boxShadow: "0 8px 24px rgba(15, 23, 42, 0.05)",
     marginBottom: "16px",
   },
-
   sectionTitle: {
     fontSize: "15px",
     marginTop: 0,
@@ -2030,7 +2461,6 @@ const styles = {
     borderBottom: "1px solid #e2e8f0",
     paddingBottom: "10px",
   },
-
   input: {
     width: "100%",
     padding: "13px 14px",
@@ -2042,7 +2472,6 @@ const styles = {
     fontSize: "14px",
     background: "#fff",
   },
-
   primaryButton: {
     width: "100%",
     padding: "14px",
@@ -2053,10 +2482,7 @@ const styles = {
     fontWeight: "700",
     fontSize: "14px",
     cursor: "pointer",
-    transition: "transform 0.1s ease, opacity 0.1s ease",
-    // Suggestion #7 — press feedback via CSS active (handled inline on render)
   },
-
   secondaryButton: {
     width: "100%",
     padding: "12px",
@@ -2068,17 +2494,9 @@ const styles = {
     fontSize: "14px",
     cursor: "pointer",
     marginTop: "8px",
-    transition: "transform 0.1s ease, opacity 0.1s ease",
   },
-
   subSection: { marginTop: "18px" },
-
-  subTitle: {
-    fontSize: "13px",
-    color: "#64748b",
-    marginBottom: "10px",
-  },
-
+  subTitle: { fontSize: "13px", color: "#64748b", marginBottom: "10px" },
   listItem: {
     display: "flex",
     justifyContent: "space-between",
@@ -2087,55 +2505,42 @@ const styles = {
     padding: "12px 0",
     borderBottom: "1px solid #f1f5f9",
   },
-
   flexGrow: { flex: 1 },
-
   itemTitleRow: {
     display: "flex",
     alignItems: "center",
     gap: "8px",
     flexWrap: "wrap",
   },
-
-  itemTitle: {
-    fontSize: "14px",
-    fontWeight: "700",
-    color: "#0f172a",
-  },
-
-  itemMeta: {
-    fontSize: "12px",
-    color: "#64748b",
-    marginTop: "4px",
-  },
-
+  itemTitle: { fontSize: "14px", fontWeight: "700", color: "#0f172a" },
+  itemMeta: { fontSize: "12px", color: "#64748b", marginTop: "4px" },
   amount: {
     fontWeight: "800",
     fontSize: "14px",
     color: "#0f172a",
     whiteSpace: "nowrap",
   },
-
   negativeAmount: {
     fontWeight: "800",
     fontSize: "14px",
     color: "#ef4444",
     whiteSpace: "nowrap",
   },
-
+  emptyStateWrap: { textAlign: "center", padding: "16px 8px" },
+  emptyIcon: { fontSize: "28px", marginBottom: "6px" },
   emptyText: {
-    textAlign: "center",
     color: "#94a3b8",
     fontSize: "13px",
-    padding: "10px 0",
+    margin: "0 0 4px",
+    fontWeight: "600",
   },
-
+  emptyHint: { color: "#cbd5e1", fontSize: "12px", margin: 0 },
   actionRow: {
     display: "flex",
     gap: "8px",
     marginTop: "8px",
+    flexWrap: "wrap",
   },
-
   editBtn: {
     background: "#e0e7ff",
     color: "#3730a3",
@@ -2146,7 +2551,6 @@ const styles = {
     fontSize: "12px",
     fontWeight: "700",
   },
-
   deleteBtn: {
     background: "#fee2e2",
     color: "#b91c1c",
@@ -2157,14 +2561,32 @@ const styles = {
     fontSize: "12px",
     fontWeight: "700",
   },
-
+  payBtn: {
+    background: "#fef3c7",
+    color: "#92400e",
+    border: "none",
+    padding: "6px 10px",
+    borderRadius: "8px",
+    cursor: "pointer",
+    fontSize: "12px",
+    fontWeight: "700",
+  },
+  clearBtn: {
+    background: "#dcfce7",
+    color: "#166534",
+    border: "none",
+    padding: "6px 10px",
+    borderRadius: "8px",
+    cursor: "pointer",
+    fontSize: "12px",
+    fontWeight: "700",
+  },
   filterRow: {
     display: "flex",
     flexWrap: "wrap",
     gap: "8px",
     marginBottom: "12px",
   },
-
   filterBtn: {
     border: "1px solid #cbd5e1",
     background: "#fff",
@@ -2175,7 +2597,6 @@ const styles = {
     fontWeight: "700",
     fontSize: "12px",
   },
-
   activeFilterBtn: {
     border: "1px solid #1e1b4b",
     background: "#1e1b4b",
@@ -2186,7 +2607,6 @@ const styles = {
     fontWeight: "700",
     fontSize: "12px",
   },
-
   lowStockBadge: {
     background: "#fef9c3",
     color: "#854d0e",
@@ -2195,7 +2615,6 @@ const styles = {
     padding: "2px 7px",
     borderRadius: "6px",
   },
-
   soldOutBadge: {
     background: "#fee2e2",
     color: "#991b1b",
@@ -2204,7 +2623,6 @@ const styles = {
     padding: "2px 7px",
     borderRadius: "6px",
   },
-
   recoveredBadge: {
     background: "#dcfce7",
     color: "#166534",
@@ -2213,13 +2631,23 @@ const styles = {
     padding: "2px 7px",
     borderRadius: "6px",
   },
-
-  profitTag: {
-    color: "#16a34a",
+  owingBadge: {
+    background: "#fee2e2",
+    color: "#991b1b",
+    fontSize: "10px",
     fontWeight: "700",
+    padding: "2px 7px",
+    borderRadius: "6px",
   },
-
-  // Suggestion #5 — margin tag
+  clearedBadge: {
+    background: "#dcfce7",
+    color: "#166534",
+    fontSize: "10px",
+    fontWeight: "700",
+    padding: "2px 7px",
+    borderRadius: "6px",
+  },
+  profitTag: { color: "#16a34a", fontWeight: "700" },
   marginTag: {
     color: "#7c3aed",
     fontWeight: "700",
@@ -2229,8 +2657,6 @@ const styles = {
     padding: "1px 5px",
     marginLeft: "4px",
   },
-
-  // Suggestion #2 — running total bar
   runningTotalBar: {
     display: "flex",
     justifyContent: "space-between",
@@ -2244,8 +2670,6 @@ const styles = {
     fontWeight: "700",
     marginBottom: "12px",
   },
-
-  // Suggestion #1 — summary footer totals
   summaryFooter: {
     display: "flex",
     justifyContent: "space-between",
@@ -2256,8 +2680,6 @@ const styles = {
     color: "#334155",
     fontWeight: "600",
   },
-
-  // Suggestion #3 — low stock alert card
   alertCard: {
     display: "flex",
     alignItems: "flex-start",
@@ -2268,23 +2690,14 @@ const styles = {
     padding: "12px 14px",
     marginBottom: "14px",
   },
-
   alertIcon: { fontSize: "18px", lineHeight: 1, marginTop: "1px" },
-
   alertTitle: {
     fontSize: "13px",
     fontWeight: "800",
     color: "#92400e",
     marginBottom: "2px",
   },
-
-  alertText: {
-    fontSize: "12px",
-    color: "#78350f",
-    lineHeight: 1.4,
-  },
-
-  // Suggestion #6 — bail recovery progress bar
+  alertText: { fontSize: "12px", color: "#78350f", lineHeight: 1.4 },
   progressTrack: {
     height: "6px",
     background: "#e2e8f0",
@@ -2292,14 +2705,12 @@ const styles = {
     marginTop: "8px",
     overflow: "hidden",
   },
-
   progressFill: {
     height: "100%",
     background: "linear-gradient(90deg, #16a34a, #4ade80)",
     borderRadius: "99px",
     transition: "width 0.4s ease",
   },
-
   progressLabel: {
     fontSize: "11px",
     color: "#64748b",
@@ -2307,49 +2718,154 @@ const styles = {
     fontWeight: "600",
   },
 
-  // Suggestion #4 — rich empty states
-  emptyStateWrap: {
-    textAlign: "center",
-    padding: "16px 8px",
+  // Debtor-specific styles
+  debtorSummaryBar: {
+    display: "flex",
+    background: "linear-gradient(135deg, #1e1b4b, #4c1d95)",
+    borderRadius: "16px",
+    padding: "14px 18px",
+    marginBottom: "16px",
+    alignItems: "center",
+    justifyContent: "space-around",
   },
-
-  emptyIcon: {
-    fontSize: "28px",
-    marginBottom: "6px",
-  },
-
-  emptyText: {
-    color: "#94a3b8",
-    fontSize: "13px",
-    margin: "0 0 4px",
-    fontWeight: "600",
-  },
-
-  emptyHint: {
+  debtorSummaryItem: { textAlign: "center" },
+  debtorSummaryLabel: {
+    display: "block",
+    fontSize: "11px",
     color: "#cbd5e1",
-    fontSize: "12px",
-    margin: 0,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    marginBottom: "4px",
   },
-
-  // Suggestion #9 — version card
-  versionCard: {
+  debtorSummaryValue: { fontSize: "20px", fontWeight: "900", color: "#fff" },
+  debtorSummaryDivider: {
+    width: "1px",
+    height: "40px",
+    background: "rgba(255,255,255,0.2)",
+  },
+  debtorCard: {
+    background: "#fff",
+    border: "1px solid #f1f5f9",
+    borderRadius: "16px",
+    padding: "14px",
+    marginBottom: "12px",
+    boxShadow: "0 4px 12px rgba(0,0,0,0.04)",
+  },
+  debtorCardHeader: {
+    display: "flex",
+    gap: "12px",
+    alignItems: "flex-start",
+    marginBottom: "12px",
+  },
+  debtorAvatar: {
+    width: "38px",
+    height: "38px",
+    borderRadius: "50%",
+    background: "linear-gradient(135deg,#1e1b4b,#6d28d9)",
+    color: "#d4af37",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: "16px",
+    fontWeight: "900",
+    flexShrink: 0,
+  },
+  debtorCardTitleRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    flexWrap: "wrap",
+  },
+  debtorContact: { fontSize: "12px", color: "#64748b", marginTop: "2px" },
+  debtorAmountsRow: { display: "flex", gap: "8px", marginBottom: "8px" },
+  debtorAmountBox: {
+    flex: 1,
+    background: "#f8fafc",
+    borderRadius: "10px",
+    padding: "8px 6px",
     textAlign: "center",
-    padding: "20px 16px",
-    color: "#94a3b8",
   },
+  debtorAmountLabel: {
+    display: "block",
+    fontSize: "10px",
+    color: "#94a3b8",
+    fontWeight: "700",
+    textTransform: "uppercase",
+    marginBottom: "3px",
+  },
+  debtorAmountValue: { fontSize: "13px", fontWeight: "800", color: "#0f172a" },
+  debtorPreview: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    background: "#f8fafc",
+    borderRadius: "10px",
+    padding: "10px 12px",
+    marginBottom: "12px",
+    fontSize: "13px",
+    fontWeight: "600",
+    color: "#334155",
+  },
+  partPaymentBox: {
+    background: "#f8fafc",
+    borderRadius: "12px",
+    padding: "12px",
+    marginTop: "10px",
+    marginBottom: "4px",
+  },
+  paymentHistoryBox: {
+    background: "#f8fafc",
+    borderRadius: "12px",
+    padding: "10px 12px",
+    marginTop: "10px",
+  },
+  paymentHistoryTitle: {
+    fontSize: "11px",
+    fontWeight: "800",
+    color: "#64748b",
+    textTransform: "uppercase",
+    marginBottom: "8px",
+    letterSpacing: "0.5px",
+  },
+  paymentHistoryRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingBottom: "6px",
+    marginBottom: "6px",
+    borderBottom: "1px dashed #e2e8f0",
+  },
+  paymentHistoryLeft: { display: "flex", alignItems: "center", gap: "6px" },
+  paymentHistoryIndex: {
+    background: "#e0e7ff",
+    color: "#3730a3",
+    fontSize: "10px",
+    fontWeight: "800",
+    padding: "2px 6px",
+    borderRadius: "6px",
+  },
+  paymentHistoryNote: { fontSize: "12px", color: "#475569", fontWeight: "600" },
+  paymentHistoryRight: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-end",
+    gap: "2px",
+  },
+  paymentHistoryAmount: {
+    fontSize: "13px",
+    fontWeight: "800",
+    color: "#16a34a",
+  },
+  paymentHistoryDate: { fontSize: "11px", color: "#94a3b8", fontWeight: "600" },
 
+  versionCard: { textAlign: "center", padding: "20px 16px", color: "#94a3b8" },
   versionTitle: {
     fontSize: "14px",
     fontWeight: "800",
     color: "#64748b",
     marginBottom: "4px",
   },
-
-  versionMeta: {
-    fontSize: "12px",
-    marginBottom: "2px",
-  },
-
+  versionMeta: { fontSize: "12px", marginBottom: "2px" },
   navBar: {
     position: "fixed",
     bottom: 0,
@@ -2363,44 +2879,51 @@ const styles = {
     borderTop: "1px solid #e2e8f0",
     boxShadow: "0 -8px 24px rgba(15, 23, 42, 0.06)",
   },
-
   navButton: {
     background: "none",
     border: "none",
     color: "#475569",
     fontSize: "12px",
     fontWeight: "700",
-    padding: "8px 12px",
+    padding: "8px 6px",
     borderRadius: "12px",
     cursor: "pointer",
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
     gap: "4px",
-    minWidth: "72px",
+    minWidth: "56px",
+    position: "relative",
   },
-
   activeNavButton: {
     background: "#1e1b4b",
     border: "none",
     color: "#ffffff",
     fontSize: "12px",
     fontWeight: "800",
-    padding: "8px 12px",
+    padding: "8px 6px",
     borderRadius: "12px",
     cursor: "pointer",
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
     gap: "4px",
-    minWidth: "72px",
+    minWidth: "56px",
+    position: "relative",
   },
-
-  navIcon: {
-    fontSize: "16px",
-    lineHeight: 1,
+  navIcon: { fontSize: "16px", lineHeight: 1 },
+  navBadge: {
+    position: "absolute",
+    top: "2px",
+    right: "4px",
+    background: "#ef4444",
+    color: "#fff",
+    fontSize: "9px",
+    fontWeight: "900",
+    borderRadius: "99px",
+    padding: "1px 5px",
+    lineHeight: 1.4,
   },
-
   helperText: {
     fontSize: "13px",
     color: "#64748b",
@@ -2408,7 +2931,6 @@ const styles = {
     marginBottom: "12px",
     lineHeight: 1.5,
   },
-
   uploadLabel: {
     display: "block",
     width: "100%",
@@ -2423,9 +2945,7 @@ const styles = {
     cursor: "pointer",
     boxSizing: "border-box",
   },
-
   hiddenInput: { display: "none" },
-
   dangerButton: {
     width: "100%",
     padding: "14px",
@@ -2437,7 +2957,6 @@ const styles = {
     fontSize: "14px",
     cursor: "pointer",
   },
-
   lockScreen: {
     minHeight: "100vh",
     background:
@@ -2447,7 +2966,6 @@ const styles = {
     justifyContent: "center",
     padding: "20px",
   },
-
   lockCard: {
     width: "100%",
     maxWidth: "360px",
@@ -2457,7 +2975,6 @@ const styles = {
     boxShadow: "0 20px 40px rgba(0,0,0,0.18)",
     textAlign: "center",
   },
-
   lockLogo: {
     width: "82px",
     height: "82px",
@@ -2466,17 +2983,11 @@ const styles = {
     marginBottom: "12px",
     background: "#fff",
   },
-
   lockTitle: {
     margin: "0 0 8px",
     fontSize: "26px",
     fontWeight: "900",
     color: "#1e1b4b",
   },
-
-  lockText: {
-    margin: "0 0 16px",
-    color: "#64748b",
-    fontSize: "14px",
-  },
+  lockText: { margin: "0 0 16px", color: "#64748b", fontSize: "14px" },
 };
